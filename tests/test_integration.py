@@ -157,12 +157,43 @@ def test_price_on():
     assert price_on(prices, date(2027, 1, 1)) == 120
 
 
-async def set_price(hass, entry, price, valid_from):
-    result = await hass.config_entries.options.async_init(entry.entry_id)
-    assert result["type"] == "form"
-    await hass.config_entries.options.async_configure(
-        result["flow_id"], {"price": price, "valid_from": valid_from})
+async def options(hass, entry, step, *answers):
+    """Projde nastavení cen; první krok je nabídka, pokud už nějaká cena existuje."""
+    flow = hass.config_entries.options
+    result = await flow.async_init(entry.entry_id)
+    if entry.options.get("prices"):
+        assert result["type"] == "menu"
+        result = await flow.async_configure(result["flow_id"], {"next_step_id": step})
+    for answer in answers:
+        assert result["type"] == "form"
+        result = await flow.async_configure(result["flow_id"], answer)
+    assert result["type"] == "create_entry"
     await hass.async_block_till_done()
+
+
+async def set_price(hass, entry, price, valid_from):
+    await options(hass, entry, "add", {"price": price, "valid_from": valid_from})
+
+
+async def test_price_list(hass, portal):
+    entry = await setup(hass)
+    await set_price(hass, entry, 110.18, "2026-01-01")
+    await set_price(hass, entry, 121.68, "2027-01-01")
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["description_placeholders"]["prices"] == (
+        "- 1. 1. 2027: 121,68 EUR/m³\n- 1. 1. 2026: 110,18 EUR/m³")
+    hass.config_entries.options.async_abort(result["flow_id"])
+
+    # změna data nesmí nechat původní záznam
+    await options(hass, entry, "edit", {"price": "2027-01-01"},
+                  {"price": 125, "valid_from": "2027-04-01"})
+    assert entry.options == {"prices": {"2026-01-01": 110.18, "2027-04-01": 125}}
+    await options(hass, entry, "delete", {"prices": ["2026-01-01"]})
+    assert entry.options == {"prices": {"2027-04-01": 125}}
+    await options(hass, entry, "delete", {"prices": ["2027-04-01"]})
+    assert entry.state is ConfigEntryState.LOADED
+    await set_price(hass, entry, 100, "2026-01-01")
+    assert entry.options == {"prices": {"2026-01-01": 100}}
 
 
 async def test_costs(hass, portal, freezer):

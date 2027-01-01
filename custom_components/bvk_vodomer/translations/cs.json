@@ -30,11 +30,40 @@
   "options": {
     "step": {
       "init": {
-        "title": "Cena vody",
-        "description": "Cena vodného a stočného za m³ včetně DPH. Při změně ceny přidej novou s datem, od kdy platí; starší dny si nechají tu původní. Stejné datum cenu přepíše.\n\nUložené ceny: {prices}",
+        "title": "Ceny vody",
+        "description": "Uložené ceny podle data, od kterého platí:\n\n{prices}",
+        "menu_options": {
+          "add": "Přidat cenu",
+          "edit": "Upravit cenu",
+          "delete": "Smazat ceny"
+        }
+      },
+      "add": {
+        "title": "Přidat cenu",
+        "description": "Cena vodného a stočného za m³ včetně DPH a první den, kdy platí. Starší dny zůstanou za předchozí cenu. Cenu se stejným datem nová přepíše.",
         "data": {
           "price": "Cena za m³",
           "valid_from": "Platí od"
+        }
+      },
+      "edit": {
+        "title": "Upravit cenu",
+        "data": {
+          "price": "Která cena"
+        }
+      },
+      "edit_price": {
+        "title": "Upravit cenu",
+        "data": {
+          "price": "Cena za m³",
+          "valid_from": "Platí od"
+        }
+      },
+      "delete": {
+        "title": "Smazat ceny",
+        "description": "Náklady za období smazané ceny se přepočítají podle předchozí ceny. Když smažeš všechny, náklady se přestanou počítat a dosavadní zůstanou.",
+        "data": {
+          "prices": "Smazat"
         }
       }
     }

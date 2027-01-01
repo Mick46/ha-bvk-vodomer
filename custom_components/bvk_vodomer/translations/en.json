@@ -30,11 +30,40 @@
   "options": {
     "step": {
       "init": {
-        "title": "Water price",
-        "description": "Price per m³ including sewage and VAT. When it changes, add the new one with its start date; earlier days keep the old price. The same date overwrites it.\n\nSaved prices: {prices}",
+        "title": "Water prices",
+        "description": "Saved prices by the date they take effect:\n\n{prices}",
+        "menu_options": {
+          "add": "Add a price",
+          "edit": "Edit a price",
+          "delete": "Delete prices"
+        }
+      },
+      "add": {
+        "title": "Add a price",
+        "description": "Price per m³ including sewage and VAT, and the first day it applies. Earlier days keep the previous price. A price with the same date is overwritten.",
         "data": {
           "price": "Price per m³",
           "valid_from": "Valid from"
+        }
+      },
+      "edit": {
+        "title": "Edit a price",
+        "data": {
+          "price": "Which price"
+        }
+      },
+      "edit_price": {
+        "title": "Edit a price",
+        "data": {
+          "price": "Price per m³",
+          "valid_from": "Valid from"
+        }
+      },
+      "delete": {
+        "title": "Delete prices",
+        "description": "Costs in the period of a deleted price are recalculated with the previous one. If you delete all prices, costs stop being calculated and existing ones stay.",
+        "data": {
+          "prices": "Delete"
         }
       }
     }

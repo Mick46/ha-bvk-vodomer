@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
+from datetime import date
 from typing import Any
 
 import voluptuous as vol
@@ -20,6 +21,10 @@ from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
+    SelectOptionDict,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
     TextSelector,
     TextSelectorConfig,
     TextSelectorType,
@@ -108,14 +113,35 @@ class BvkConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class BvkOptionsFlow(OptionsFlowWithReload):
-    """Cena vody. Uložením se přidá nová cena, stejné datum přepíše původní."""
+    """Ceny vody: seznam uložených cen a jejich přidání, úprava a smazání."""
 
-    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        prices: dict[str, float] = self.config_entry.options.get(CONF_PRICES, {})
-        if user_input is not None:
-            return self.async_create_entry(
-                data={CONF_PRICES: {**prices, user_input[CONF_VALID_FROM]: user_input[CONF_PRICE]}}
+    _edited: str | None = None
+
+    @property
+    def _prices(self) -> dict[str, float]:
+        return self.config_entry.options.get(CONF_PRICES, {})
+
+    def _label(self, start: str) -> str:
+        day = date.fromisoformat(start)
+        price = f"{self._prices[start]:.2f}".replace(".", ",")
+        return f"{day.day}. {day.month}. {day.year}: {price} {self.hass.config.currency}/m³"
+
+    def _selector(self, multiple: bool) -> SelectSelector:
+        return SelectSelector(
+            SelectSelectorConfig(
+                options=[
+                    SelectOptionDict(value=start, label=self._label(start))
+                    for start in sorted(self._prices, reverse=True)
+                ],
+                multiple=multiple,
+                mode=SelectSelectorMode.LIST,
             )
+        )
+
+    def _save(self, prices: dict[str, float]) -> ConfigFlowResult:
+        return self.async_create_entry(data={CONF_PRICES: dict(sorted(prices.items()))})
+
+    def _price_form(self, step_id: str, price: float | None, start: str) -> ConfigFlowResult:
         schema = vol.Schema(
             {
                 vol.Required(CONF_PRICE): NumberSelector(
@@ -129,17 +155,52 @@ class BvkOptionsFlow(OptionsFlowWithReload):
                 vol.Required(CONF_VALID_FROM): DateSelector(),
             }
         )
-        latest = max(prices, default=None)
         return self.async_show_form(
-            step_id="init",
+            step_id=step_id,
             data_schema=self.add_suggested_values_to_schema(
-                schema,
-                {
-                    CONF_PRICE: prices[latest] if latest else None,
-                    CONF_VALID_FROM: latest or f"{dt_util.now().year}-01-01",
-                },
+                schema, {CONF_PRICE: price, CONF_VALID_FROM: start}
             ),
+        )
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if not self._prices:
+            return await self.async_step_add()
+        return self.async_show_menu(
+            step_id="init",
+            menu_options=["add", "edit", "delete"],
             description_placeholders={
-                "prices": ", ".join(f"{day}: {prices[day]:g}" for day in sorted(prices)) or "–"
+                "prices": "\n".join(f"- {self._label(s)}" for s in sorted(self._prices, reverse=True))
             },
+        )
+
+    async def async_step_add(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if user_input is not None:
+            return self._save({**self._prices, user_input[CONF_VALID_FROM]: user_input[CONF_PRICE]})
+        return self._price_form("add", None, f"{dt_util.now().year}-01-01")
+
+    async def async_step_edit(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if user_input is not None:
+            self._edited = user_input[CONF_PRICE]
+            return await self.async_step_edit_price()
+        return self.async_show_form(
+            step_id="edit", data_schema=vol.Schema({vol.Required(CONF_PRICE): self._selector(False)})
+        )
+
+    async def async_step_edit_price(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        assert self._edited is not None
+        if user_input is not None:
+            prices = {s: p for s, p in self._prices.items() if s != self._edited}
+            return self._save({**prices, user_input[CONF_VALID_FROM]: user_input[CONF_PRICE]})
+        return self._price_form("edit_price", self._prices[self._edited], self._edited)
+
+    async def async_step_delete(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if user_input is not None:
+            return self._save(
+                {s: p for s, p in self._prices.items() if s not in user_input[CONF_PRICES]}
+            )
+        return self.async_show_form(
+            step_id="delete",
+            data_schema=vol.Schema({vol.Required(CONF_PRICES): self._selector(True)}),
         )

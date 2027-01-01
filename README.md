@@ -34,7 +34,8 @@ kdy se data stáhla. Portál dává jen denní součty, v denním grafu je proto
 
 V nastavení integrace (ozubené kolo) zadej cenu za m³ a datum, od kdy platí. Integrace pak vytvoří
 druhou statistiku „BVK vodoměr … náklady“ (`bvk_vodomer:naklady_<číslo odběrného místa>`), kterou
-u zdroje vody vybereš jako statistiku celkových nákladů. Při zdražení přidej novou cenu s novým datem,
+u zdroje vody vybereš jako statistiku celkových nákladů. Uložené ceny tam uvidíš v seznamu a můžeš je
+upravit nebo smazat. Při zdražení přidej novou cenu s novým datem,
 starší dny zůstanou za původní. Dny před první zadanou cenou se počítají podle ní.
 
 ## Přihlašovací údaje
