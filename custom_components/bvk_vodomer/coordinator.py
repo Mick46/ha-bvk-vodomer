@@ -14,8 +14,15 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from .client import BvkAuthError, BvkClient, BvkError, Place, Reading
-from .const import DOMAIN, MAX_LOGIN_FAILURES, SCAN_INTERVAL
-from .stats import async_store_days, async_stored_days, months_to_fetch
+from .const import CONF_PRICES, DOMAIN, MAX_LOGIN_FAILURES, SCAN_INTERVAL
+from .stats import (
+    async_store_costs,
+    async_store_days,
+    async_stored_days,
+    cost_statistic_id,
+    months_to_fetch,
+    statistic_id,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -93,9 +100,12 @@ class BvkCoordinator(DataUpdateCoordinator[dict[str, MeterData]]):
         run = self.hass.async_add_executor_job
         reading = await run(client.open_meter, place)
         today = dt_util.now().date()
-        stored = await async_stored_days(self.hass, reading.meter_id)
+        stored = await async_stored_days(self.hass, statistic_id(reading.meter_id))
         months = months_to_fetch(today, max(stored, default=None))
         daily = await run(client.daily, months)
-        async_store_days(self.hass, reading.meter_id, stored, daily)
+        days = async_store_days(self.hass, reading.meter_id, stored, daily)
+        if prices := self.config_entry.options.get(CONF_PRICES):
+            costs = await async_stored_days(self.hass, cost_statistic_id(reading.meter_id))
+            async_store_costs(self.hass, reading.meter_id, costs, days, prices)
         _LOGGER.debug("Načteno %d dní za %d měsíců", len(daily), len(months))
         return MeterData(reading, daily, today)

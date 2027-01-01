@@ -30,6 +30,13 @@ V nastavení energií přidej zdroj vody a vyber **statistiku** „BVK vodoměr 
 (`bvk_vodomer:spotreba_<číslo odběrného místa>`), ne senzor. Senzor by spotřebu připsal dni,
 kdy se data stáhla. Portál dává jen denní součty, v denním grafu je proto celá spotřeba v 0:00.
 
+### Náklady
+
+V nastavení integrace (ozubené kolo) zadej cenu za m³ a datum, od kdy platí. Integrace pak vytvoří
+druhou statistiku „BVK vodoměr … náklady“ (`bvk_vodomer:naklady_<číslo odběrného místa>`), kterou
+u zdroje vody vybereš jako statistiku celkových nákladů. Při zdražení přidej novou cenu s novým datem,
+starší dny zůstanou za původní. Dny před první zadanou cenou se počítají podle ní.
+
 ## Přihlašovací údaje
 
 Ukládají se v Home Assistantu a posílají jen na `zis.bvk.cz`. Když portál heslo odmítne,

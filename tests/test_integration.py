@@ -13,7 +13,7 @@ from pytest_homeassistant_custom_component.components.recorder.common import (
 
 from custom_components.bvk_vodomer import client as c
 from custom_components.bvk_vodomer.const import DOMAIN, SCAN_INTERVAL
-from custom_components.bvk_vodomer.stats import months_to_fetch
+from custom_components.bvk_vodomer.stats import months_to_fetch, price_on
 
 STAT = "bvk_vodomer:spotreba_1234567"
 CREDS = {"username": "a@example.com", "password": "heslo"}
@@ -39,13 +39,13 @@ async def tick(hass, freezer):
     await hass.async_block_till_done(wait_background_tasks=True)
 
 
-async def sums(hass):
+async def sums(hass, stat=STAT):
     await async_wait_recording_done(hass)
     rows = await get_instance(hass).async_add_executor_job(
-        statistics_during_period, hass, dt_util.utc_from_timestamp(0), None, {STAT}, "hour",
+        statistics_during_period, hass, dt_util.utc_from_timestamp(0), None, {stat}, "hour",
         None, {"sum"})
     return {dt_util.as_local(dt_util.utc_from_timestamp(r["start"])).isoformat()[:16]: r["sum"]
-            for r in rows.get(STAT, [])}
+            for r in rows.get(stat, [])}
 
 
 def test_months():
@@ -148,3 +148,41 @@ async def test_secrets_not_logged(hass, portal, caplog):
     await setup(hass)
     assert "TAJNE" not in caplog.text
     assert "heslo" not in caplog.text
+
+
+def test_price_on():
+    prices = {"2026-01-01": 100.0, "2027-01-01": 120.0}
+    assert price_on(prices, date(2025, 5, 1)) == 100
+    assert price_on(prices, date(2026, 12, 31)) == 100
+    assert price_on(prices, date(2027, 1, 1)) == 120
+
+
+async def set_price(hass, entry, price, valid_from):
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["type"] == "form"
+    await hass.config_entries.options.async_configure(
+        result["flow_id"], {"price": price, "valid_from": valid_from})
+    await hass.async_block_till_done()
+
+
+async def test_costs(hass, portal, freezer):
+    cost = "bvk_vodomer:naklady_1234567"
+    portal.days = {date(2026, 7, 1): 1000, date(2026, 12, 31): 500}
+    entry = await setup(hass)
+    assert await sums(hass, cost) == {}  # bez ceny žádné náklady
+
+    await set_price(hass, entry, 100, "2026-01-01")
+    assert await sums(hass, cost) == {"2026-07-01T00:00": 100, "2026-12-31T00:00": 150}
+
+    # zdražení nesmí změnit starší dny
+    await set_price(hass, entry, 120, "2027-01-01")
+    assert entry.options == {"prices": {"2026-01-01": 100, "2027-01-01": 120}}
+    portal.days[date(2027, 1, 1)] = 1000
+    await tick(hass, freezer)
+    assert await sums(hass, cost) == {
+        "2026-07-01T00:00": 100, "2026-12-31T00:00": 150, "2027-01-01T00:00": 270}
+
+    # oprava staré ceny přepočítá i navazující součty
+    await set_price(hass, entry, 200, "2026-01-01")
+    assert await sums(hass, cost) == {
+        "2026-07-01T00:00": 200, "2026-12-31T00:00": 300, "2027-01-01T00:00": 420}

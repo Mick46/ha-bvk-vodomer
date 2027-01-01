@@ -27,6 +27,18 @@
       "reauth_successful": "Přihlášení bylo obnoveno."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Cena vody",
+        "description": "Cena vodného a stočného za m³ včetně DPH. Při změně ceny přidej novou s datem, od kdy platí; starší dny si nechají tu původní. Stejné datum cenu přepíše.\n\nUložené ceny: {prices}",
+        "data": {
+          "price": "Cena za m³",
+          "valid_from": "Platí od"
+        }
+      }
+    }
+  },
   "entity": {
     "sensor": {
       "total": {

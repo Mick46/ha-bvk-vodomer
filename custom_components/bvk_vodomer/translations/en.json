@@ -27,6 +27,18 @@
       "reauth_successful": "Signed in again."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Water price",
+        "description": "Price per m³ including sewage and VAT. When it changes, add the new one with its start date; earlier days keep the old price. The same date overwrites it.\n\nSaved prices: {prices}",
+        "data": {
+          "price": "Price per m³",
+          "valid_from": "Valid from"
+        }
+      }
+    }
+  },
   "entity": {
     "sensor": {
       "total": {

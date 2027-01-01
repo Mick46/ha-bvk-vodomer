@@ -7,12 +7,27 @@ from collections.abc import Mapping
 from typing import Any
 
 import voluptuous as vol
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlowWithReload,
+)
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
-from homeassistant.helpers.selector import TextSelector, TextSelectorConfig, TextSelectorType
+from homeassistant.core import callback
+from homeassistant.helpers.selector import (
+    DateSelector,
+    NumberSelector,
+    NumberSelectorConfig,
+    NumberSelectorMode,
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
+)
+from homeassistant.util import dt as dt_util
 
 from .client import BvkAuthError, BvkClient, BvkError
-from .const import DOMAIN
+from .const import CONF_PRICE, CONF_PRICES, CONF_VALID_FROM, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -34,6 +49,11 @@ class BvkConfigFlow(ConfigFlow, domain=DOMAIN):
     """Přidání účtu a obnova hesla."""
 
     VERSION = 1
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> BvkOptionsFlow:
+        return BvkOptionsFlow()
 
     async def _async_check(self, username: str, password: str) -> dict[str, str]:
         client = BvkClient(username, password)
@@ -84,4 +104,42 @@ class BvkConfigFlow(ConfigFlow, domain=DOMAIN):
             data_schema=REAUTH_SCHEMA,
             description_placeholders={"username": entry.data[CONF_USERNAME]},
             errors=errors,
+        )
+
+
+class BvkOptionsFlow(OptionsFlowWithReload):
+    """Cena vody. Uložením se přidá nová cena, stejné datum přepíše původní."""
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        prices: dict[str, float] = self.config_entry.options.get(CONF_PRICES, {})
+        if user_input is not None:
+            return self.async_create_entry(
+                data={CONF_PRICES: {**prices, user_input[CONF_VALID_FROM]: user_input[CONF_PRICE]}}
+            )
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_PRICE): NumberSelector(
+                    NumberSelectorConfig(
+                        min=0,
+                        step="any",
+                        mode=NumberSelectorMode.BOX,
+                        unit_of_measurement=f"{self.hass.config.currency}/m³",
+                    )
+                ),
+                vol.Required(CONF_VALID_FROM): DateSelector(),
+            }
+        )
+        latest = max(prices, default=None)
+        return self.async_show_form(
+            step_id="init",
+            data_schema=self.add_suggested_values_to_schema(
+                schema,
+                {
+                    CONF_PRICE: prices[latest] if latest else None,
+                    CONF_VALID_FROM: latest or f"{dt_util.now().year}-01-01",
+                },
+            ),
+            description_placeholders={
+                "prices": ", ".join(f"{day}: {prices[day]:g}" for day in sorted(prices)) or "–"
+            },
         )
