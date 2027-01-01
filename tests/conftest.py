@@ -20,7 +20,7 @@ class Portal:
         self.password = "heslo"
         self.down = False
         self.total = "123.45600"
-        self.days: dict[date, int] = {}
+        self.days: dict[date, list[int]] = {}  # litry po 6 hodinách
         self.unit = "l"
         self.logins = 0
         self.months: list[tuple[int, int]] = []
@@ -52,20 +52,20 @@ class Portal:
                 f"<script>if (val > {self.total}) {{}}</script>"
                 "Posledn&#237; odečet z <span>31.12.2026 22:29</span>"
             )
-        m = re.search(r"Annee=(\d+)&Mois=(\d+)$", url)
+        m = re.search(r"Affichage=CourbeMois&Annee=(\d+)&Mois=(\d+)$", url)
         ym = (int(m[1]), int(m[2]))
         self.months.append(ym)
-        days = {d: v for d, v in self.days.items() if (d.year, d.month) == ym}
-        if not days:
+        points = [
+            f"['{d} {i * 6:02d}:00', {v if self.unit == 'l' else v / 1000}]"
+            for d, values in sorted(self.days.items())
+            if (d.year, d.month) == ym
+            for i, v in enumerate(values)
+        ]
+        if not points:
             return url, "<p>Bez dat</p>"
-        rows = "".join(
-            f"<tr><td>{d:%d.%m.%Y}</td><td><span>"
-            f"{v if self.unit == 'l' else str(v / 1000).replace('.', ',')}</span></td></tr>"
-            for d, v in sorted(days.items())
-        )
         return url, (
-            f'<table><tr><td><table id="x_TableTableau"><tr><th>Den</th>'
-            f"<th>Celková spotřeba (v {self.unit})</th></tr>{rows}</table></td></tr></table>"
+            f"<script>$.jqplot('x', [[{','.join(points)}]], "
+            f'{{ title: "Křivka spotřeby (v {self.unit} - denní krok) pro měsíc x"}});</script>'
         )
 
 

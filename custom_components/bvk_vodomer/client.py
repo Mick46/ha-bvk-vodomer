@@ -4,7 +4,7 @@ Nezávisí na Home Assistantu a používá jen standardní knihovnu. Je synchron
 integrace ho volá v executoru.
 
 Cesta k datům: přihlášení na zis.bvk.cz -> seznam odběrných míst -> detail místa
-s odkazem na eMIS (pokaždé nový token) -> stav vodoměru a denní spotřeba.
+s odkazem na eMIS (pokaždé nový token) -> stav vodoměru a křivka spotřeby.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import datetime
 from html import unescape
 from html.parser import HTMLParser
 
@@ -66,7 +66,7 @@ class Reading:
 
 
 class _Page(HTMLParser):
-    """Vytáhne z HTML pole formuláře, onclick atributy, odkazy a tabulky."""
+    """Vytáhne z HTML pole formuláře, onclick atributy a odkazy."""
 
     def __init__(self, text: str) -> None:
         super().__init__()
@@ -74,9 +74,6 @@ class _Page(HTMLParser):
         self.inputs: dict[str, str] = {}
         self.onclicks: list[str] = []
         self.links: list[str] = []
-        self.tables: dict[str, list[list[str]]] = {}
-        self._stack: list[list[list[str]]] = []
-        self._cell: list[str] | None = None
         self.feed(text)
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
@@ -92,24 +89,6 @@ class _Page(HTMLParser):
                 self.hidden[a["name"]] = a.get("value", "")
         elif tag == "a" and a.get("href"):
             self.links.append(a["href"])
-        elif tag == "table":
-            self._stack.append(self.tables.setdefault(a.get("id") or f"#{len(self.tables)}", []))
-        elif tag == "tr" and self._stack:
-            self._stack[-1].append([])
-        elif tag in ("td", "th") and self._stack and self._stack[-1]:
-            self._cell = []
-
-    def handle_data(self, data: str) -> None:
-        if self._cell is not None:
-            self._cell.append(data)
-
-    def handle_endtag(self, tag: str) -> None:
-        if tag in ("td", "th") and self._cell is not None:
-            if self._stack and self._stack[-1]:
-                self._stack[-1][-1].append(" ".join("".join(self._cell).split()))
-            self._cell = None
-        elif tag == "table" and self._stack:
-            self._stack.pop()
 
     @property
     def is_login(self) -> bool:
@@ -137,32 +116,25 @@ def parse_reading(text: str, fallback_id: str | None = None) -> Reading:
     )
 
 
-def parse_daily(text: str, year: int, month: int) -> dict[date, int]:
-    """Tabulka denní spotřeby -> {den: litry}. Měsíc bez dat tabulku nemá."""
-    for name, rows in _Page(text).tables.items():
-        if not name.endswith("TableTableau") or not rows:
-            continue
-        # portál podle výše spotřeby přepíná jednotku, platí ta v hlavičce
-        header = " ".join(rows[0])
-        if "m³" in header or "m3" in header:
-            factor = 1000
-        elif "(v l)" in header:
-            factor = 1
-        else:
-            raise BvkError(f"Neznámá jednotka v tabulce spotřeby: {header!r}")
-        days: dict[date, int] = {}
-        for row in rows[1:]:
-            if len(row) < 2:
-                continue
-            day = re.fullmatch(r"(\d{2})\.(\d{2})\.(\d{4})", row[0])
-            value = re.sub(r"\s", "", row[1]).replace(",", ".")
-            if not day or not re.fullmatch(r"\d+(\.\d+)?", value):
-                continue
-            parsed = date(int(day[3]), int(day[2]), int(day[1]))
-            if (parsed.year, parsed.month) == (year, month):
-                days[parsed] = round(float(value) * factor)
-        return days
-    return {}
+def parse_curve(text: str, year: int, month: int) -> dict[datetime, int]:
+    """Graf křivky spotřeby -> {začátek úseku (místní čas bez zóny): litry}.
+
+    BVK má úseky po 6 hodinách. Měsíc bez dat graf nemá.
+    """
+    points = re.findall(r"\['(\d{4}-\d\d-\d\d \d\d:\d\d)',\s*(\d+(?:\.\d+)?)", text)
+    if not points:
+        return {}
+    # nadpis grafu: „Křivka spotřeby (v l - denní krok) pro měsíc …“
+    unit = re.search(r'title:\s*"[^"]*\(v (l|m³|m3)\b', text)
+    if not unit:
+        raise BvkError("Neznámá jednotka v grafu křivky spotřeby")
+    factor = 1 if unit[1] == "l" else 1000
+    curve: dict[datetime, int] = {}
+    for start, value in points:
+        when = datetime.strptime(start, "%Y-%m-%d %H:%M")
+        if (when.year, when.month) == (year, month):
+            curve[when] = round(float(value) * factor)
+    return curve
 
 
 class BvkClient:
@@ -242,7 +214,7 @@ class BvkClient:
         return places
 
     def open_meter(self, place: Place) -> Reading:
-        """Přihlásí se do eMIS k danému místu; následující daily() platí pro něj."""
+        """Přihlásí se do eMIS k danému místu; následující consumption() platí pro něj."""
         try:
             self._cookies.clear(EMIS_HOST)
         except KeyError:
@@ -252,14 +224,14 @@ class BvkClient:
             raise BvkError("Portál eMIS nepřijal token")
         return parse_reading(text, place.number)
 
-    def daily(self, months: list[tuple[int, int]]) -> dict[date, int]:
-        """Denní spotřeba v litrech za dané měsíce (rok, měsíc)."""
-        days: dict[date, int] = {}
+    def consumption(self, months: list[tuple[int, int]]) -> dict[datetime, int]:
+        """Spotřeba v litrech po úsecích za dané měsíce (rok, měsíc)."""
+        curve: dict[datetime, int] = {}
         for year, month in months:
             url, text = self._fetch(
-                f"{EMIS_URL}Site_Energie.aspx?Affichage=ConsoJour&Annee={year}&Mois={month}"
+                f"{EMIS_URL}Site_Energie.aspx?Affichage=CourbeMois&Annee={year}&Mois={month}"
             )
             if "login.aspx" in url.lower():
                 raise BvkError("Relace na portálu eMIS vypršela")
-            days.update(parse_daily(text, year, month))
-        return days
+            curve.update(parse_curve(text, year, month))
+        return curve

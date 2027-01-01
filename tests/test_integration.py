@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 from freezegun.api import FrozenDateTimeFactory
@@ -13,7 +13,12 @@ from pytest_homeassistant_custom_component.components.recorder.common import (
 
 from custom_components.bvk_vodomer import client as c
 from custom_components.bvk_vodomer.const import DOMAIN, SCAN_INTERVAL
-from custom_components.bvk_vodomer.stats import months_to_fetch, price_on
+from custom_components.bvk_vodomer.stats import (
+    async_store_consumption,
+    async_store_costs,
+    months_to_fetch,
+    price_on,
+)
 
 STAT = "bvk_vodomer:spotreba_1234567"
 CREDS = {"username": "a@example.com", "password": "heslo"}
@@ -48,27 +53,39 @@ async def sums(hass, stat=STAT):
             for r in rows.get(stat, [])}
 
 
-def test_months():
+def utc(*args):
+    return dt_util.as_utc(datetime(*args, tzinfo=dt_util.get_default_time_zone()))
+
+
+async def test_months(hass):
     today = date(2027, 1, 1)
-    assert months_to_fetch(today, date(2026, 12, 31)) == [(2026, 12), (2027, 1)]
-    assert months_to_fetch(today, today) == [(2026, 12), (2027, 1)]
-    assert months_to_fetch(today, date(2026, 10, 5))[0] == (2026, 10)
-    assert len(months_to_fetch(today, None)) == 48
-    assert months_to_fetch(today, date(2015, 1, 1))[0] == (2023, 2)
+    assert months_to_fetch(today, [utc(2026, 12, 31, 12)]) == [(2026, 12), (2027, 1)]
+    assert months_to_fetch(today, [utc(2027, 1, 1, 6)]) == [(2026, 12), (2027, 1)]
+    assert months_to_fetch(today, [utc(2026, 10, 5, 6)])[0] == (2026, 10)
+    assert len(months_to_fetch(today, [])) == 48
+    assert months_to_fetch(today, [utc(2015, 1, 1, 6)])[0] == (2023, 2)
+    # jen půlnoci (i letní čas) = historie ze starší verze
+    assert len(months_to_fetch(today, [utc(2026, 7, 1), utc(2026, 12, 31)])) == 48
 
 
-def test_daily_units_and_foreign_month(portal):
-    portal.days = {date(2026, 12, 1): 1268}
+def test_curve_units_and_foreign_month(portal):
+    portal.days = {date(2026, 12, 1): [1268, 5]}
     for unit in ("l", "m³"):
         portal.unit = unit
-        text = portal.fetch("?Annee=2026&Mois=12")[1]
-        assert c.parse_daily(text, 2026, 12) == {date(2026, 12, 1): 1268}
+        text = portal.fetch("?Affichage=CourbeMois&Annee=2026&Mois=12")[1]
+        assert c.parse_curve(text, 2026, 12) == {
+            datetime(2026, 12, 1): 1268, datetime(2026, 12, 1, 6): 5}
         # portál může místo neexistujícího měsíce vrátit jiný
-        assert c.parse_daily(text, 2020, 1) == {}
+        assert c.parse_curve(text, 2020, 1) == {}
+    portal.unit = "gal"
+    with pytest.raises(c.BvkError):
+        c.parse_curve(portal.fetch("?Affichage=CourbeMois&Annee=2026&Mois=12")[1], 2026, 12)
 
 
 async def test_sensors_and_statistics(hass, portal, freezer):
-    portal.days = {date(2026, 7, 1): 100, date(2026, 12, 30): 822, date(2026, 12, 31): 396}
+    portal.days = {
+        date(2026, 7, 1): [100], date(2026, 12, 30): [67, 214, 346, 195],
+        date(2026, 12, 31): [43, 104, 249]}
     entry = await setup(hass)
     assert entry.state is ConfigEntryState.LOADED
     assert len(portal.months) == 48
@@ -85,16 +102,22 @@ async def test_sensors_and_statistics(hass, portal, freezer):
     assert float(value("this_month").state) == 0
     assert float(value("previous_month").state) == 1.218
     assert await sums(hass) == {
-        "2026-07-01T00:00": 0.1, "2026-12-30T00:00": 0.922, "2026-12-31T00:00": 1.318}
+        "2026-07-01T00:00": 0.1,
+        "2026-12-30T00:00": 0.167, "2026-12-30T06:00": 0.381,
+        "2026-12-30T12:00": 0.727, "2026-12-30T18:00": 0.922,
+        "2026-12-31T00:00": 0.965, "2026-12-31T06:00": 1.069, "2026-12-31T12:00": 1.318}
 
-    # portál zpětně opraví den a přidá nový; 30. 12. vypadne -> zůstane uložený
+    # portál doplní poslední úsek a nový den; 30. 12. vypadne -> zůstane uložený
     portal.months.clear()
-    portal.days = {date(2026, 12, 31): 400, date(2027, 1, 1): 50}
+    portal.days = {date(2026, 12, 31): [43, 104, 249, 4], date(2027, 1, 1): [50]}
     await tick(hass, freezer)
     assert portal.months == [(2026, 12), (2027, 1)]
     assert await sums(hass) == {
-        "2026-07-01T00:00": 0.1, "2026-12-30T00:00": 0.922,
-        "2026-12-31T00:00": 1.322, "2027-01-01T00:00": 1.372}
+        "2026-07-01T00:00": 0.1,
+        "2026-12-30T00:00": 0.167, "2026-12-30T06:00": 0.381,
+        "2026-12-30T12:00": 0.727, "2026-12-30T18:00": 0.922,
+        "2026-12-31T00:00": 0.965, "2026-12-31T06:00": 1.069, "2026-12-31T12:00": 1.318,
+        "2026-12-31T18:00": 1.322, "2027-01-01T00:00": 1.372}
     assert float(value("this_month").state) == 0.05
 
     portal.down = True
@@ -144,7 +167,7 @@ async def test_flow(hass, portal):
 
 async def test_secrets_not_logged(hass, portal, caplog):
     caplog.set_level("DEBUG")
-    portal.days = {date(2026, 12, 31): 396}
+    portal.days = {date(2026, 12, 31): [396]}
     await setup(hass)
     assert "TAJNE" not in caplog.text
     assert "heslo" not in caplog.text
@@ -198,7 +221,7 @@ async def test_price_list(hass, portal):
 
 async def test_costs(hass, portal, freezer):
     cost = "bvk_vodomer:naklady_1234567"
-    portal.days = {date(2026, 7, 1): 1000, date(2026, 12, 31): 500}
+    portal.days = {date(2026, 7, 1): [1000], date(2026, 12, 31): [500]}
     entry = await setup(hass)
     assert await sums(hass, cost) == {}  # bez ceny žádné náklady
 
@@ -208,7 +231,7 @@ async def test_costs(hass, portal, freezer):
     # zdražení nesmí změnit starší dny
     await set_price(hass, entry, 120, "2027-01-01")
     assert entry.options == {"prices": {"2026-01-01": 100, "2027-01-01": 120}}
-    portal.days[date(2027, 1, 1)] = 1000
+    portal.days[date(2027, 1, 1)] = [1000]
     await tick(hass, freezer)
     assert await sums(hass, cost) == {
         "2026-07-01T00:00": 100, "2026-12-31T00:00": 150, "2027-01-01T00:00": 270}
@@ -217,3 +240,30 @@ async def test_costs(hass, portal, freezer):
     await set_price(hass, entry, 200, "2026-01-01")
     assert await sums(hass, cost) == {
         "2026-07-01T00:00": 200, "2026-12-31T00:00": 300, "2027-01-01T00:00": 420}
+
+
+async def test_upgrade_splits_daily_history(hass, portal, freezer):
+    """Přechod z 0.3: celé dny na půlnoci se rozdělí a součty i náklady zůstanou."""
+    await hass.config.async_set_time_zone("Europe/Prague")
+    days = {date(2024, 7, 1): [10, 20, 30, 40], date(2026, 12, 31): [43, 104, 249]}
+    daily = {utc(d.year, d.month, d.day): sum(v) for d, v in days.items()}
+    old = async_store_consumption(hass, "1234567", {}, daily)
+    async_store_costs(hass, "1234567", {}, old, {"2023-01-01": 100})
+    assert await sums(hass) == {"2024-07-01T00:00": 0.1, "2026-12-31T00:00": 0.496}
+
+    portal.days = days
+    entry = MockConfigEntry(domain=DOMAIN, data=CREDS, options={"prices": {"2023-01-01": 100}})
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    expected = {
+        "2024-07-01T00:00": 0.01, "2024-07-01T06:00": 0.03,
+        "2024-07-01T12:00": 0.06, "2024-07-01T18:00": 0.1,
+        "2026-12-31T00:00": 0.143, "2026-12-31T06:00": 0.247, "2026-12-31T12:00": 0.496}
+    assert await sums(hass) == expected
+    costs = await sums(hass, "bvk_vodomer:naklady_1234567")
+    assert costs == pytest.approx({k: v * 100 for k, v in expected.items()})
+
+    portal.months.clear()
+    await tick(hass, freezer)
+    assert portal.months == [(2026, 12), (2027, 1)]  # podruhé už jen poslední měsíce

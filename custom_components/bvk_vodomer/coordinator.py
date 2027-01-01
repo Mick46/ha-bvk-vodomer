@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, timedelta
 
@@ -16,9 +17,9 @@ from homeassistant.util import dt as dt_util
 from .client import BvkAuthError, BvkClient, BvkError, Place, Reading
 from .const import CONF_PRICES, DOMAIN, MAX_LOGIN_FAILURES, SCAN_INTERVAL
 from .stats import (
+    async_store_consumption,
     async_store_costs,
-    async_store_days,
-    async_stored_days,
+    async_stored,
     cost_statistic_id,
     months_to_fetch,
     statistic_id,
@@ -100,12 +101,21 @@ class BvkCoordinator(DataUpdateCoordinator[dict[str, MeterData]]):
         run = self.hass.async_add_executor_job
         reading = await run(client.open_meter, place)
         today = dt_util.now().date()
-        stored = await async_stored_days(self.hass, statistic_id(reading.meter_id))
-        months = months_to_fetch(today, max(stored, default=None))
-        daily = await run(client.daily, months)
-        days = async_store_days(self.hass, reading.meter_id, stored, daily)
+        stored = await async_stored(self.hass, statistic_id(reading.meter_id))
+        months = months_to_fetch(today, stored)
+        curve = await run(client.consumption, months)
+        zone = dt_util.get_default_time_zone()
+        consumption = async_store_consumption(
+            self.hass,
+            reading.meter_id,
+            stored,
+            {dt_util.as_utc(start.replace(tzinfo=zone)): liters for start, liters in curve.items()},
+        )
         if prices := self.config_entry.options.get(CONF_PRICES):
-            costs = await async_stored_days(self.hass, cost_statistic_id(reading.meter_id))
-            async_store_costs(self.hass, reading.meter_id, costs, days, prices)
-        _LOGGER.debug("Načteno %d dní za %d měsíců", len(daily), len(months))
-        return MeterData(reading, daily, today)
+            costs = await async_stored(self.hass, cost_statistic_id(reading.meter_id))
+            async_store_costs(self.hass, reading.meter_id, costs, consumption, prices)
+        daily: defaultdict[date, int] = defaultdict(int)
+        for start, liters in curve.items():
+            daily[start.date()] += liters
+        _LOGGER.debug("Načteno %d úseků za %d měsíců", len(curve), len(months))
+        return MeterData(reading, dict(daily), today)

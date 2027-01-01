@@ -14,7 +14,7 @@ Neoficiální projekt, s BVK ani Suezem nesouvisí.
 | Spotřeba za poslední den (datum je v atributu `date`) | l |
 | Spotřeba tento a minulý měsíc | m³ |
 
-Denní spotřebu navíc ukládá do dlouhodobých statistik se správným datem. Při prvním spuštění
+Spotřebu po 6 hodinách navíc ukládá do dlouhodobých statistik se správným časem. Při prvním spuštění
 stáhne až 48 měsíců historie. Data se obnovují každé 4 hodiny, portál sám je má se zpožděním.
 
 ## Instalace
@@ -27,8 +27,9 @@ stáhne až 48 měsíců historie. Data se obnovují každé 4 hodiny, portál s
 ## Energy dashboard
 
 V nastavení energií přidej zdroj vody a vyber **statistiku** „BVK vodoměr … spotřeba“
-(`bvk_vodomer:spotreba_<číslo odběrného místa>`), ne senzor. Senzor by spotřebu připsal dni,
-kdy se data stáhla. Portál dává jen denní součty, v denním grafu je proto celá spotřeba v 0:00.
+(`bvk_vodomer:spotreba_<číslo odběrného místa>`), ne senzor. Senzor by spotřebu připsal času,
+kdy se data stáhla. Portál má úseky po 6 hodinách, v denním grafu je proto spotřeba v 0:00, 6:00, 12:00
+a 18:00, vždy za následujících 6 hodin. Není to živý údaj, portál hodnoty zveřejňuje se zpožděním.
 
 ### Náklady
 

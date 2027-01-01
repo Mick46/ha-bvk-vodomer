@@ -28,11 +28,14 @@ try:
     for place in places:
         reading = client.open_meter(place)
         print(f"Vodoměr {reading.meter_id}: {reading.total_m3} m³, odečet {reading.last_reading}")
-        days = client.daily(months)
+        curve = client.consumption(months)
+        days = {}
+        for start, liters in sorted(curve.items()):
+            days[start.date()] = days.get(start.date(), 0) + liters
         if days:
             print(f"Historie: {len(days)} dní, {min(days)} až {max(days)}, "
                   f"celkem {sum(days.values()) / 1000:.3f} m³")
-        for day in sorted(days)[-3:]:
-            print(f"  {day}  {days[day]} l")
+        for start in sorted(curve)[-8:]:
+            print(f"  {start}  {curve[start]} l")
 except bvk.BvkError as err:
     sys.exit(f"CHYBA: {err}")
