@@ -1,0 +1,150 @@
+from datetime import date, timedelta
+
+import pytest
+from freezegun.api import FrozenDateTimeFactory
+from homeassistant.components.recorder import get_instance
+from homeassistant.components.recorder.statistics import statistics_during_period
+from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant_custom_component.components.recorder.common import (
+    async_wait_recording_done,
+)
+
+from custom_components.bvk_vodomer import client as c
+from custom_components.bvk_vodomer.const import DOMAIN, SCAN_INTERVAL
+from custom_components.bvk_vodomer.stats import months_to_fetch
+
+STAT = "bvk_vodomer:spotreba_1234567"
+CREDS = {"username": "a@example.com", "password": "heslo"}
+
+
+@pytest.fixture(autouse=True)
+async def _time(hass, freezer: FrozenDateTimeFactory):
+    await hass.config.async_set_time_zone("Europe/Prague")
+    freezer.move_to("2027-01-01 15:00:00+00:00")
+
+
+async def setup(hass, data=CREDS):
+    entry = MockConfigEntry(domain=DOMAIN, data=data, unique_id="a@example.com")
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry
+
+
+async def tick(hass, freezer):
+    freezer.tick(SCAN_INTERVAL + timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+async def sums(hass):
+    await async_wait_recording_done(hass)
+    rows = await get_instance(hass).async_add_executor_job(
+        statistics_during_period, hass, dt_util.utc_from_timestamp(0), None, {STAT}, "hour",
+        None, {"sum"})
+    return {dt_util.as_local(dt_util.utc_from_timestamp(r["start"])).isoformat()[:16]: r["sum"]
+            for r in rows.get(STAT, [])}
+
+
+def test_months():
+    today = date(2027, 1, 1)
+    assert months_to_fetch(today, date(2026, 12, 31)) == [(2026, 12), (2027, 1)]
+    assert months_to_fetch(today, today) == [(2026, 12), (2027, 1)]
+    assert months_to_fetch(today, date(2026, 10, 5))[0] == (2026, 10)
+    assert len(months_to_fetch(today, None)) == 48
+    assert months_to_fetch(today, date(2015, 1, 1))[0] == (2023, 2)
+
+
+def test_daily_units_and_foreign_month(portal):
+    portal.days = {date(2026, 12, 1): 1268}
+    for unit in ("l", "m³"):
+        portal.unit = unit
+        text = portal.fetch("?Annee=2026&Mois=12")[1]
+        assert c.parse_daily(text, 2026, 12) == {date(2026, 12, 1): 1268}
+        # portál může místo neexistujícího měsíce vrátit jiný
+        assert c.parse_daily(text, 2020, 1) == {}
+
+
+async def test_sensors_and_statistics(hass, portal, freezer):
+    portal.days = {date(2026, 7, 1): 100, date(2026, 12, 30): 822, date(2026, 12, 31): 396}
+    entry = await setup(hass)
+    assert entry.state is ConfigEntryState.LOADED
+    assert len(portal.months) == 48
+
+    def value(key):
+        from homeassistant.helpers import entity_registry as er
+        return hass.states.get(er.async_get(hass).async_get_entity_id(
+            "sensor", DOMAIN, f"1234567_{key}"))
+
+    assert float(value("total").state) == 123.456
+    assert value("last_reading").state == "2026-12-31T21:29:00+00:00"
+    assert float(value("last_day").state) == 396
+    assert value("last_day").attributes["date"] == "2026-12-31"
+    assert float(value("this_month").state) == 0
+    assert float(value("previous_month").state) == 1.218
+    assert await sums(hass) == {
+        "2026-07-01T00:00": 0.1, "2026-12-30T00:00": 0.922, "2026-12-31T00:00": 1.318}
+
+    # portál zpětně opraví den a přidá nový; 30. 12. vypadne -> zůstane uložený
+    portal.months.clear()
+    portal.days = {date(2026, 12, 31): 400, date(2027, 1, 1): 50}
+    await tick(hass, freezer)
+    assert portal.months == [(2026, 12), (2027, 1)]
+    assert await sums(hass) == {
+        "2026-07-01T00:00": 0.1, "2026-12-30T00:00": 0.922,
+        "2026-12-31T00:00": 1.322, "2027-01-01T00:00": 1.372}
+    assert float(value("this_month").state) == 0.05
+
+    portal.down = True
+    await tick(hass, freezer)
+    assert value("total").state == "unavailable"
+    portal.down = False
+    await tick(hass, freezer)
+    assert float(value("total").state) == 123.456
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_bad_password_at_start_is_tried_once(hass, portal, freezer):
+    entry = await setup(hass, {**CREDS, "password": "spatne"})
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    await tick(hass, freezer)
+    assert portal.logins == 1
+
+    flow = hass.config_entries.flow.async_progress()[0]
+    result = await hass.config_entries.flow.async_configure(flow["flow_id"], {"password": "heslo"})
+    await hass.async_block_till_done()
+    assert result["reason"] == "reauth_successful"
+    assert entry.state is ConfigEntryState.LOADED
+
+
+async def test_password_change_stops_after_two(hass, portal, freezer):
+    await setup(hass)
+    portal.password = "nove"
+    for _ in range(4):
+        await tick(hass, freezer)
+    assert portal.logins == 3  # start + dva pokusy
+    assert len(hass.config_entries.flow.async_progress()) == 1
+
+
+async def test_flow(hass, portal):
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {**CREDS, "password": "spatne"})
+    assert result["errors"] == {"base": "invalid_auth"}
+    portal.down = True
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], CREDS)
+    assert result["errors"] == {"base": "cannot_connect"}
+    portal.down = False
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], CREDS)
+    await hass.async_block_till_done()
+    assert result["type"] == "create_entry"
+
+
+async def test_secrets_not_logged(hass, portal, caplog):
+    caplog.set_level("DEBUG")
+    portal.days = {date(2026, 12, 31): 396}
+    await setup(hass)
+    assert "TAJNE" not in caplog.text
+    assert "heslo" not in caplog.text

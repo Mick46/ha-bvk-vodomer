@@ -1,0 +1,49 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "BVK account",
+        "description": "Credentials for the zis.bvk.cz customer portal.",
+        "data": {
+          "username": "Email",
+          "password": "Password"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Sign in again",
+        "description": "The BVK portal rejected the account {username}. Enter the current password.",
+        "data": {
+          "password": "Password"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "The portal rejected the email or password.",
+      "cannot_connect": "The portal could not be loaded, see the log for details.",
+      "no_smart_meter": "The account has no consumption place with a smart meter."
+    },
+    "abort": {
+      "already_configured": "This account is already configured.",
+      "reauth_successful": "Signed in again."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "total": {
+        "name": "Meter reading"
+      },
+      "last_reading": {
+        "name": "Last reading"
+      },
+      "last_day": {
+        "name": "Last day consumption"
+      },
+      "this_month": {
+        "name": "Consumption this month"
+      },
+      "previous_month": {
+        "name": "Consumption last month"
+      }
+    }
+  }
+}

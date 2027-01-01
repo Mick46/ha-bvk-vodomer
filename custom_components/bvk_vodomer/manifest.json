@@ -1,0 +1,17 @@
+{
+  "domain": "bvk_vodomer",
+  "name": "BVK Vodoměr",
+  "codeowners": [
+    "@Mick46"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "recorder"
+  ],
+  "documentation": "https://github.com/Mick46/ha-bvk-vodomer",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/Mick46/ha-bvk-vodomer/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

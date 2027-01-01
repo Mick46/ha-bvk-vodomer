@@ -1,0 +1,49 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Účet BVK",
+        "description": "Přihlašovací údaje k zákaznickému portálu zis.bvk.cz.",
+        "data": {
+          "username": "E-mail",
+          "password": "Heslo"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Obnova přihlášení",
+        "description": "Portál BVK odmítl přihlášení účtu {username}. Zadej aktuální heslo.",
+        "data": {
+          "password": "Heslo"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Portál odmítl e-mail nebo heslo.",
+      "cannot_connect": "Portál se nepodařilo načíst, podrobnosti jsou v protokolu.",
+      "no_smart_meter": "Na účtu není odběrné místo s chytrým vodoměrem."
+    },
+    "abort": {
+      "already_configured": "Tento účet už je přidaný.",
+      "reauth_successful": "Přihlášení bylo obnoveno."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "total": {
+        "name": "Stav"
+      },
+      "last_reading": {
+        "name": "Poslední odečet"
+      },
+      "last_day": {
+        "name": "Spotřeba za poslední den"
+      },
+      "this_month": {
+        "name": "Spotřeba tento měsíc"
+      },
+      "previous_month": {
+        "name": "Spotřeba minulý měsíc"
+      }
+    }
+  }
+}
